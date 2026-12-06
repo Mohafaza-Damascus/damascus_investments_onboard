@@ -8,7 +8,7 @@
       ],
       "minzoom": 10,
       "maxzoom": 14,
-      "attribution": "© OpenStreetMap contributors"
+      "attribution": ""
     }
   },
   "sprite": "/sprites/ofm",

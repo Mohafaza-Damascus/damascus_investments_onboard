@@ -7,10 +7,10 @@ export function setupLandmarkLayers(map: Map, assetUrl: (path: string) => string
   map.addSource('damascus-permanent-landmarks', {
     type: 'geojson',
     data: assetUrl('/data/damascus_permanent_landmarks.geojson'),
-    attribution: '© OpenStreetMap contributors',
+    attribution: '',
   });
 
-  for (const [tier, minzoom] of [[1, 11], [2, 12.8], [3, 14.2]]) {
+  for (const [tier, minzoom] of [[1, 13.5], [2, 13.5], [3, 14.2]]) {
     map.addLayer({
       id: `landmarks-tier${tier}-label`,
       type: 'symbol',

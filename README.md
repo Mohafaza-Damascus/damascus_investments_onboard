@@ -21,7 +21,7 @@ python manage.py seed_license_types
 python manage.py seed_rukn_al_din_locations
 
 
-python manage.py runserver 8000
+python manage.py runserver 8080
 
 ```
 

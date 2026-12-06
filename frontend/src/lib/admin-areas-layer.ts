@@ -1,6 +1,13 @@
 import type { Map } from 'maplibre-gl';
+import type { FeatureCollection, GeoJsonProperties, Polygon, MultiPolygon } from 'geojson';
 
-export function setupAdminAreaLayers(map: Map, assetUrl: (path: string) => string): void {
+type SectorCollection = FeatureCollection<Polygon | MultiPolygon, GeoJsonProperties>;
+
+export function setupAdminAreaLayers(
+  map: Map,
+  assetUrl: (path: string) => string,
+  sectorsData?: SectorCollection,
+): void {
   if (map.getSource('admin-boundaries')) return;
   map.addSource('admin-boundaries', {
     type: 'geojson',
@@ -9,9 +16,10 @@ export function setupAdminAreaLayers(map: Map, assetUrl: (path: string) => strin
   });
 
   map.addSource('damascus-sectors', {
-    type: 'geojson', data: assetUrl('/data/damascus_sectors.geojson'),
-    promoteId: 'id',
-  });
+  type: 'geojson',
+  data: sectorsData ?? assetUrl('/data/damascus_sectors.geojson'),
+  promoteId: 'id',
+});
   map.addLayer({
     id: 'admin-sectors-fill', type: 'fill', source: 'damascus-sectors', maxzoom: 12,
     paint: {

@@ -2,8 +2,9 @@ import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   basePath: process.env.NEXT_PUBLIC_BASE_PATH || "",
+  devIndicators: false,
   rewrites: () => {
-    const backend = process.env.BACKEND_ORIGIN || "http://127.0.0.1:8000";
+    const backend = process.env.BACKEND_ORIGIN || "http://127.0.0.1:8080";
     return [
       {
         source: "/api/categories",

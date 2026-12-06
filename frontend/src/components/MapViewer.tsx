@@ -1,9 +1,29 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import type { GeoJSONSource, StyleSpecification } from 'maplibre-gl';
-import type { Feature, FeatureCollection, Geometry, Point } from 'geojson';
-import { ArrowLeft, MapPin } from 'lucide-react';
+import type {
+  GeoJSONSource,
+  StyleSpecification,
+  DataDrivenPropertyValueSpecification,
+} from 'maplibre-gl';
+import type {
+  Feature,
+  FeatureCollection,
+  Geometry,
+  Point,
+  Polygon,
+  MultiPolygon,
+  GeoJsonProperties,
+} from 'geojson';
+import {
+  ArrowLeft,
+  BadgeCheck,
+  Building2,
+  MapPin,
+  PartyPopper,
+  ShoppingBasket,
+  Store,
+} from 'lucide-react';
 import Image from 'next/image';
 import { HandCoinsIcon } from '@phosphor-icons/react/ssr';
 import 'maplibre-gl/dist/maplibre-gl.css';
@@ -12,15 +32,39 @@ import { setupLandmarkLayers } from '@/lib/landmarks-layer';
 import { setupAdminAreaLayers } from '@/lib/admin-areas-layer';
 import LicensePanel, { type PermitInfo } from './LicensePanel';
 import LocationStatsPanel from './LocationStatsPanel';
+import { labelAreaMask } from '@/lib/geo-utils';
 
 const BASE_PATH = process.env.NEXT_PUBLIC_BASE_PATH || '';
 const assetUrl = (path: string) => `${window.location.origin}${BASE_PATH}${path}`;
 type LocationFeature = Feature<Point, { id: number; status: 'active' | 'available'; permit: PermitInfo | null }>;
 type LocationCollection = FeatureCollection<Point, LocationFeature['properties']>;
 type AdminAreaCollection = FeatureCollection<Geometry, { id: number }>;
+type SectorCollection = FeatureCollection<
+  Polygon | MultiPolygon,
+  GeoJsonProperties
+>;
+type LabelMaskExpression = DataDrivenPropertyValueSpecification<boolean>;
 type Category = { slug: string; name: string };
 const emptyLocations = (): LocationCollection => ({ type: 'FeatureCollection', features: [] });
 const INITIAL_VIEW = { center: [36.273, 33.512] as [number, number], zoom: 11.2 };
+
+function getCategoryIcon(slug: string) {
+  const className = 'h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4';
+  switch (slug) {
+    case 'seasonal-licenses':
+      return <BadgeCheck className={className} aria-hidden="true" />;
+    case 'kiosks':
+      return <Store className={className} aria-hidden="true" />;
+    case 'eid-squares':
+      return <PartyPopper className={className} aria-hidden="true" />;
+    case 'interactive-markets':
+      return <ShoppingBasket className={className} aria-hidden="true" />;
+    case 'investment-centers':
+      return <Building2 className={className} aria-hidden="true" />;
+    default:
+      return <MapPin className={className} aria-hidden="true" />;
+  }
+}
 
 function geometryBounds(geometry: Geometry | null): [[number, number], [number, number]] | null {
   if (!geometry) return null;
@@ -70,6 +114,18 @@ export default function MapViewer() {
   const [error, setError] = useState(false);
   const selectedAreaIdRef = useRef('');
   const adminAreasRequestRef = useRef<Promise<AdminAreaCollection> | null>(null);
+
+
+const sectorLabelMaskRef = useRef<LabelMaskExpression | false>(false);
+
+const basemapTextFieldsRef = useRef<
+  Map<string, DataDrivenPropertyValueSpecification<string>>
+>(new Map());
+
+const adminAreasVisibilityRef = useRef<boolean | null>(null);
+
+const labelMaskActiveRef = useRef<boolean | null>(null);
+const roadShieldsVisibilityRef = useRef<boolean | null>(null);
 
   function onStatsAreaChange(areaId: string) {
     selectedAreaIdRef.current = areaId;
@@ -170,6 +226,81 @@ export default function MapViewer() {
     map.setLayoutProperty('license-location-dots', 'visibility', showLicenses ? 'visible' : 'none');
   }, [showLicenses]);
 
+  function updateAdminAreaDisplay() {
+  const map = mapRef.current;
+
+  if (!map) return;
+
+  const visible = true;
+  const showRoadShields = map.getZoom() >= 13.5;
+
+if (roadShieldsVisibilityRef.current !== showRoadShields) {
+  for (const layerId of [
+    'highway-shield-non-us',
+    'highway-shield-us-interstate',
+    'road_shield_us',
+  ]) {
+    if (!map.getLayer(layerId)) continue;
+
+    map.setLayoutProperty(
+      layerId,
+      'visibility',
+      showRoadShields ? 'visible' : 'none',
+    );
+  }
+
+  roadShieldsVisibilityRef.current = showRoadShields;
+}
+
+
+  // إظهار أو إخفاء طبقات القطاعات.
+  if (adminAreasVisibilityRef.current !== visible) {
+    const sectorLayers = [
+      'admin-sectors-fill',
+      'admin-sectors-line',
+      'admin-sectors-label',
+    ];
+
+    for (const layerId of sectorLayers) {
+      if (!map.getLayer(layerId)) continue;
+
+      map.setLayoutProperty(
+        layerId,
+        'visibility',
+        visible ? 'visible' : 'none',
+      );
+    }
+
+    adminAreasVisibilityRef.current = visible;
+  }
+
+  // إخفاء أسماء الخريطة فقط عندما تكون القطاعات ظاهرة
+  // وعندما يكون مستوى التكبير ضمن نطاق ظهور القطاعات.
+  const shouldMaskLabels = visible && map.getZoom() < 12;
+
+  
+  if (labelMaskActiveRef.current === shouldMaskLabels) return;
+
+  for (const [layerId, originalTextField] of basemapTextFieldsRef.current) {
+    if (!map.getLayer(layerId)) continue;
+
+    map.setLayoutProperty(
+      layerId,
+      'text-field',
+      shouldMaskLabels
+  ? ([
+      'case',
+      sectorLabelMaskRef.current,
+      '',
+      originalTextField,
+    ] as DataDrivenPropertyValueSpecification<string>)
+  : originalTextField,
+    );
+  }
+
+  labelMaskActiveRef.current = shouldMaskLabels;
+}
+
   useEffect(() => {
     let active = true;
     let map: import('maplibre-gl').Map | undefined;
@@ -185,11 +316,26 @@ export default function MapViewer() {
           await maplibregl.setRTLTextPlugin(assetUrl('/mapbox-gl-rtl-text.min.js'), false);
         }
 
-        const response = await fetch(assetUrl('/damascus-clean-style.json'), {
-          signal: abortController.signal,
-        });
-        if (!response.ok) throw new Error(`Map style: ${response.status}`);
-        const style = (await response.json()) as StyleSpecification;
+        const [styleResponse, sectorsResponse] = await Promise.all([
+  fetch(assetUrl('/damascus-clean-style.json'), {
+    signal: abortController.signal,
+  }),
+  fetch(assetUrl('/data/damascus_sectors.geojson'), {
+    signal: abortController.signal,
+  }),
+]);
+
+if (!styleResponse.ok) {
+  throw new Error(`Map style: ${styleResponse.status}`);
+}
+
+if (!sectorsResponse.ok) {
+  throw new Error(`Damascus sectors: ${sectorsResponse.status}`);
+}
+
+const style = (await styleResponse.json()) as StyleSpecification;
+
+const sectorsData = (await sectorsResponse.json()) as SectorCollection;
         if (!investmentIconRef.current) return;
         const icon = new window.Image();
         icon.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(new XMLSerializer().serializeToString(investmentIconRef.current));
@@ -205,20 +351,84 @@ export default function MapViewer() {
         style.sprite = assetUrl('/sprites/ofm');
 
         map = new maplibregl.Map({
-          container: containerRef.current,
-          style,
-          ...INITIAL_VIEW,
-          minZoom: 10,
-          maxZoom: 18,
-          maxBounds: [[36.10, 33.35], [36.48, 33.65]],
-        });
-        mapRef.current = map;
+  container: containerRef.current,
+  style,
+  ...INITIAL_VIEW,
+  minZoom: 10,
+  maxZoom: 18,
+  maxBounds: [[36.10, 33.35], [36.48, 33.65]],
+});
+
+// أدوات التحكم بالتكبير والتصغير، بنفس مشروع دليل دمشق
+map.addControl(
+  new maplibregl.NavigationControl({ visualizePitch: true }),
+  'bottom-left',
+);
+map.addControl(
+  new maplibregl.ScaleControl({ unit: 'metric' }),
+  'bottom-left',
+);
+
+mapRef.current = map;
 
         map.once('style.load', () => {
-          if (!active || !map) return;
-          applyGovernorateTheme(map);
-          setupAdminAreaLayers(map, assetUrl);
-          setupLandmarkLayers(map, assetUrl);
+  if (!active || !map) return;
+
+  applyGovernorateTheme(map);
+
+  // حفظ تسميات الخريطة الأساسية قبل إضافة طبقاتنا الخاصة.
+const originalTextFields = new Map<
+  string,
+  DataDrivenPropertyValueSpecification<string>
+>();
+
+  for (const layer of map.getStyle().layers ?? []) {
+    if (layer.type !== 'symbol') continue;
+
+    const textField = map.getLayoutProperty(layer.id, 'text-field');
+
+if (textField !== undefined) {
+  originalTextFields.set(
+    layer.id,
+    textField as DataDrivenPropertyValueSpecification<string>,
+  );
+}
+  }
+
+  basemapTextFieldsRef.current = originalTextFields;
+
+  // إنشاء قناع التسميات من بيانات القطاعات نفسها.
+  sectorLabelMaskRef.current = labelAreaMask(
+  sectorsData.features,
+) as LabelMaskExpression | false;
+
+  // تمرير البيانات المحملة مسبقاً إلى طبقات القطاعات.
+setupAdminAreaLayers(map, assetUrl, sectorsData);
+
+setupLandmarkLayers(map, assetUrl);
+
+// إضافة تسميات المعالم الدائمة إلى قائمة التسميات التي يطبق عليها الماسك
+for (const layerId of [
+  'landmarks-tier1-label',
+  'landmarks-tier2-label',
+  'landmarks-tier3-label',
+]) {
+  if (!map.getLayer(layerId)) continue;
+
+  const textField = map.getLayoutProperty(layerId, 'text-field');
+
+  if (textField !== undefined) {
+    originalTextFields.set(
+      layerId,
+      textField as DataDrivenPropertyValueSpecification<string>,
+    );
+  }
+}
+
+updateAdminAreaDisplay();
+
+  // تحديث القناع عند الانتقال بين مستويات التكبير.
+  map.on('zoom', updateAdminAreaDisplay);
           for (const [status, color] of [['active', '#d62828'], ['available', '#258052']]) {
             const canvas = document.createElement('canvas');
             canvas.width = 42;
@@ -333,15 +543,29 @@ export default function MapViewer() {
         <nav className="map-categories" aria-label="الأصناف">
           {categories.map((category) => <button key={category.slug} type="button" onClick={() => selectCategory(category)}
             aria-pressed={selectedCategory?.slug === category.slug}
-            className={`map-category-button ${selectedCategory?.slug === category.slug ? 'is-active' : ''}`}>
-            <MapPin className="h-4 w-4 shrink-0" aria-hidden="true" /><span>{category.name}</span>
+            className={`map-category-button group ${selectedCategory?.slug === category.slug ? 'is-active' : ''}`}>
+            <span className="transition-transform group-hover:scale-110">{getCategoryIcon(category.slug)}</span>
+            <span className="whitespace-nowrap text-xs font-extrabold">{category.name}</span>
           </button>)}
         </nav>
       </header>
-      <a href="https://dec.damascus.gov.sy/portal" className="map-header-home" aria-label="الرئيسية">
-        <ArrowLeft className="h-5 w-5" /><span>الرئيسية</span>
-      </a>
-      {showLicenses && selectedCategory && <LocationStatsPanel key={selectedCategory.slug} category={selectedCategory} onAreaChange={onStatsAreaChange} />}
+      <a
+  href="https://dec.damascus.gov.sy/portal"
+  aria-label="الرئيسية"
+  title="بوابة محافظة دمشق"
+  className="map-header-back"
+>
+  <ArrowLeft className="w-5 h-5" />
+  <span>الرئيسية</span>
+</a>
+      {showLicenses && selectedCategory && (
+        <LocationStatsPanel
+          key={selectedCategory.slug}
+          category={selectedCategory}
+          onAreaChange={onStatsAreaChange}
+          onClose={() => selectCategory(selectedCategory)}
+        />
+      )}
       {selectedLocation && (
         <LicensePanel key={selectedLocation.id} locationId={Number(selectedLocation.id)}
           permit={selectedLocation.properties.permit} categoryName={selectedCategory?.name || ''} onClose={() => setSelectedLocation(null)} />
