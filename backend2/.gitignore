@@ -5,6 +5,13 @@
 /public/fonts-manifest.dev.json
 /public/hot
 /public/storage
+/bootstrap/cache/
+/database/*.sqlite*
+/database/**/*.sqlite*
+/storage/app/
+/storage/framework/
+/storage/inertia-devtools/
+/storage/logs/
 /storage/*.key
 /storage/pail
 /resources/js/actions
