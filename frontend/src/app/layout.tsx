@@ -39,7 +39,7 @@ export const viewport: Viewport = {
 };
 
 export const metadata: Metadata = {
-  title: "خريطة هوية محافظة دمشق",
+  title: "محافظة دمشق",
   description: "خريطة دمشق الأساسية ومعالمها الثابتة",
   applicationName: "خريطة دمشق",
   appleWebApp: {
