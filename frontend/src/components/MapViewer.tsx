@@ -54,6 +54,10 @@ type LabelMaskExpression = DataDrivenPropertyValueSpecification<boolean>;
 type Category = { slug: string; name: string };
 const emptyLocations = (): LocationCollection => ({ type: 'FeatureCollection', features: [] });
 const INITIAL_VIEW = { center: [36.273, 33.512] as [number, number], zoom: 11.2 };
+const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL;
+
+const apiUrl = (path: string) =>
+  `${API_BASE_URL}${path}`;
 
 function getCategoryIcon(slug: string) {
   const className = 'h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4';
@@ -147,7 +151,7 @@ const roadShieldsVisibilityRef = useRef<boolean | null>(null);
 
     source?.setData(emptyLocations());
     const category = selectedCategoryRef.current?.slug;
-    void fetch(assetUrl(`/api/admin-areas/${areaId}/locations?category=${category}`))
+    void fetch(apiUrl(`/api/neighborhood-locations/${areaId}?category=${encodeURIComponent(category || '')}`))
       .then((response) => {
         if (!response.ok) throw new Error(`Area locations: ${response.status}`);
         return response.json() as Promise<LocationCollection>;
@@ -212,7 +216,9 @@ const roadShieldsVisibilityRef = useRef<boolean | null>(null);
 
   async function loadLocations(category: string) {
     try {
-      const response = await fetch(assetUrl(`/api/locations?category=${category}`));
+      const response = await fetch(
+        apiUrl(`/api/neighborhood-locations?category=${encodeURIComponent(category)}`)
+      );
       if (!response.ok) throw new Error(`Locations: ${response.status}`);
       const data = await response.json() as LocationCollection;
       if (selectedCategoryRef.current?.slug !== category) return;

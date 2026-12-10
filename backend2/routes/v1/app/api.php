@@ -14,7 +14,7 @@ Route::get('admin-areas/', [AdminAreaController::class, 'index'])
 Route::get('streets/geojson', [StreetController::class, 'geojson'])
     ->name('streets_geojson');
 
-    Route::get('categories', [
+Route::get('categories', [
     LicenseCatalogController::class,
     'categories',
 ])->name('categories');

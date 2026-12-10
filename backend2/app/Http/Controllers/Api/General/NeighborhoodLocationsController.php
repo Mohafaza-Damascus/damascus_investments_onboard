@@ -69,6 +69,7 @@ class NeighborhoodLocationsController extends Controller
 
             return [
                 'type' => 'Feature',
+                'id' => $location->id,
                 'geometry' => [
                     'type' => 'Point',
                     'coordinates' => [
