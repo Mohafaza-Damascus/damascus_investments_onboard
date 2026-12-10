@@ -38,7 +38,14 @@ const BASE_PATH = process.env.NEXT_PUBLIC_BASE_PATH || '';
 const assetUrl = (path: string) => `${window.location.origin}${BASE_PATH}${path}`;
 type LocationFeature = Feature<Point, { id: number; status: 'active' | 'available'; permit: PermitInfo | null }>;
 type LocationCollection = FeatureCollection<Point, LocationFeature['properties']>;
-type AdminAreaCollection = FeatureCollection<Geometry, { id: number }>;
+type AdminAreaCollection = FeatureCollection<
+  Polygon | MultiPolygon,
+  {
+    id: number;
+    level: number;
+    name_ar?: string;
+  }
+>;
 type SectorCollection = FeatureCollection<
   Polygon | MultiPolygon,
   GeoJsonProperties
@@ -47,6 +54,10 @@ type LabelMaskExpression = DataDrivenPropertyValueSpecification<boolean>;
 type Category = { slug: string; name: string };
 const emptyLocations = (): LocationCollection => ({ type: 'FeatureCollection', features: [] });
 const INITIAL_VIEW = { center: [36.273, 33.512] as [number, number], zoom: 11.2 };
+const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL;
+
+const apiUrl = (path: string) =>
+  `${API_BASE_URL}${path}`;
 
 function getCategoryIcon(slug: string) {
   const className = 'h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4';
@@ -140,7 +151,7 @@ const roadShieldsVisibilityRef = useRef<boolean | null>(null);
 
     source?.setData(emptyLocations());
     const category = selectedCategoryRef.current?.slug;
-    void fetch(assetUrl(`/api/admin-areas/${areaId}/locations?category=${category}`))
+    void fetch(apiUrl(`/api/neighborhood-locations/${areaId}?category=${encodeURIComponent(category || '')}`))
       .then((response) => {
         if (!response.ok) throw new Error(`Area locations: ${response.status}`);
         return response.json() as Promise<LocationCollection>;
@@ -205,7 +216,9 @@ const roadShieldsVisibilityRef = useRef<boolean | null>(null);
 
   async function loadLocations(category: string) {
     try {
-      const response = await fetch(assetUrl(`/api/locations?category=${category}`));
+      const response = await fetch(
+        apiUrl(`/api/neighborhood-locations?category=${encodeURIComponent(category)}`)
+      );
       if (!response.ok) throw new Error(`Locations: ${response.status}`);
       const data = await response.json() as LocationCollection;
       if (selectedCategoryRef.current?.slug !== category) return;
@@ -316,11 +329,11 @@ if (roadShieldsVisibilityRef.current !== showRoadShields) {
           await maplibregl.setRTLTextPlugin(assetUrl('/mapbox-gl-rtl-text.min.js'), false);
         }
 
-        const [styleResponse, sectorsResponse] = await Promise.all([
+        const [styleResponse, adminAreasResponse] = await Promise.all([
   fetch(assetUrl('/damascus-clean-style.json'), {
     signal: abortController.signal,
   }),
-  fetch(assetUrl('/data/damascus_sectors.geojson'), {
+  fetch(assetUrl('/api/admin-areas'), {
     signal: abortController.signal,
   }),
 ]);
@@ -329,13 +342,33 @@ if (!styleResponse.ok) {
   throw new Error(`Map style: ${styleResponse.status}`);
 }
 
-if (!sectorsResponse.ok) {
-  throw new Error(`Damascus sectors: ${sectorsResponse.status}`);
+if (!adminAreasResponse.ok) {
+  throw new Error(`Administrative areas: ${adminAreasResponse.status}`);
 }
 
 const style = (await styleResponse.json()) as StyleSpecification;
 
-const sectorsData = (await sectorsResponse.json()) as SectorCollection;
+const adminAreasData =
+  (await adminAreasResponse.json()) as AdminAreaCollection;
+
+if (
+  !adminAreasData ||
+  adminAreasData.type !== 'FeatureCollection' ||
+  !Array.isArray(adminAreasData.features)
+) {
+  throw new Error('Invalid administrative areas GeoJSON response');
+}
+
+// الاحتفاظ بطلب المناطق لاستخدامه عند تكبير المنطقة المحددة.
+adminAreasRequestRef.current = Promise.resolve(adminAreasData);
+
+// استخراج القطاعات من Response الباك نفسه.
+const sectorsData: SectorCollection = {
+  type: 'FeatureCollection',
+  features: adminAreasData.features.filter(
+    (feature) => feature.properties.level === 8,
+  ),
+};
         if (!investmentIconRef.current) return;
         const icon = new window.Image();
         icon.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(new XMLSerializer().serializeToString(investmentIconRef.current));
@@ -403,7 +436,7 @@ if (textField !== undefined) {
 ) as LabelMaskExpression | false;
 
   // تمرير البيانات المحملة مسبقاً إلى طبقات القطاعات.
-setupAdminAreaLayers(map, assetUrl, sectorsData);
+setupAdminAreaLayers(map, adminAreasData);
 
 setupLandmarkLayers(map, assetUrl);
 
@@ -488,26 +521,48 @@ updateAdminAreaDisplay();
           });
           map.on('mouseenter', 'license-location-dots', () => { map?.getCanvas().style.setProperty('cursor', 'pointer'); });
           map.on('mouseleave', 'license-location-dots', () => { map?.getCanvas().style.removeProperty('cursor'); });
-          for (const [layer, source] of [
-            ['admin-sectors-fill', 'damascus-sectors'],
-            ['admin-municipalities-fill', 'admin-boundaries'],
-            ['admin-neighborhoods-fill', 'admin-boundaries'],
-          ]) {
-            let hoveredId: number | null = null;
-            map.on('mousemove', layer, (event) => {
-              const id = Number(event.features?.[0]?.properties?.id);
-              if (!Number.isFinite(id) || hoveredId === id) return;
-              if (hoveredId !== null) map?.setFeatureState({ source, id: hoveredId }, { hover: false });
-              map?.setFeatureState({ source, id }, { hover: true });
-              hoveredId = id;
-              map?.getCanvas().style.setProperty('cursor', 'pointer');
-            });
-            map.on('mouseleave', layer, () => {
-              if (hoveredId !== null) map?.setFeatureState({ source, id: hoveredId }, { hover: false });
-              hoveredId = null;
-              map?.getCanvas().style.removeProperty('cursor');
-            });
-          }
+          for (const layer of [
+  'admin-sectors-fill',
+  'admin-municipalities-fill',
+  'admin-neighborhoods-fill',
+]) {
+  const source = 'admin-boundaries';
+
+  let hoveredId: number | null = null;
+
+  map.on('mousemove', layer, (event) => {
+    const id = Number(event.features?.[0]?.properties?.id);
+
+    if (!Number.isFinite(id) || hoveredId === id) return;
+
+    if (hoveredId !== null) {
+      map?.setFeatureState(
+        { source, id: hoveredId },
+        { hover: false },
+      );
+    }
+
+    map?.setFeatureState(
+      { source, id },
+      { hover: true },
+    );
+
+    hoveredId = id;
+    map?.getCanvas().style.setProperty('cursor', 'pointer');
+  });
+
+  map.on('mouseleave', layer, () => {
+    if (hoveredId !== null) {
+      map?.setFeatureState(
+        { source, id: hoveredId },
+        { hover: false },
+      );
+    }
+
+    hoveredId = null;
+    map?.getCanvas().style.removeProperty('cursor');
+  });
+}
         });
       } catch (cause) {
         if (!active || abortController.signal.aborted) return;
